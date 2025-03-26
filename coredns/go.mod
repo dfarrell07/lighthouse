@@ -1,6 +1,8 @@
 module github.com/submariner-io/lighthouse/coredns
 
-go 1.21
+go 1.22
+
+toolchain go1.22.0
 
 // Fixes CVE-2024-53259
 replace github.com/quic-go/quic-go v0.42.0 => github.com/quic-go/quic-go v0.48.2
