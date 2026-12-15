@@ -20,7 +20,6 @@ package framework
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/submariner-io/shipyard/test/e2e/framework"
@@ -179,25 +178,18 @@ func createDeployment(f *Framework, cluster framework.ClusterIndex, deployment *
 
 // nettestRunAsUser returns the pod UID for the nettest helper Deployments. OpenShift's default restricted-v2 SCC only
 // admits UIDs from the namespace's allocated range and assigns one when none is set, so leave it unset there. Elsewhere,
-// set a non-root UID explicitly because older nettest images default to root. The raw /apis request, unlike
-// Discovery().ServerGroups(), honors the context's deadline.
+// set a non-root UID explicitly because older nettest images default to root. Before client-go v0.37, ServerGroups does
+// not accept a context, so request the legacy discovery format directly to honor the operation deadline.
 func nettestRunAsUser(cluster framework.ClusterIndex) *int64 {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(framework.TestContext.OperationTimeout)*time.Second)
 	defer cancel()
 
 	groups := framework.AwaitUntil("discover API groups for nettest UID selection", func() (interface{}, error) {
-		response, err := framework.KubeClients[cluster].Discovery().RESTClient().Get().AbsPath("/apis").
-			SetHeader("Accept", "application/json").Do(ctx).Get()
-		if err != nil {
-			return nil, err
-		}
+		groups := &metav1.APIGroupList{}
+		err := framework.KubeClients[cluster].Discovery().RESTClient().Get().AbsPath("/apis").
+			SetHeader("Accept", "application/json").Do(ctx).Into(groups)
 
-		groups, ok := response.(*metav1.APIGroupList)
-		if !ok {
-			return nil, fmt.Errorf("expected APIGroupList, received %T", response)
-		}
-
-		return groups, nil
+		return groups, err
 	}, framework.NoopCheckResult).(*metav1.APIGroupList)
 
 	for i := range groups.Groups {
