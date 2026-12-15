@@ -21,6 +21,7 @@ package framework
 import (
 	"context"
 
+	. "github.com/onsi/gomega"
 	"github.com/submariner-io/shipyard/test/e2e/framework"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -34,6 +35,8 @@ func (f *Framework) NewNetShootDeployment(cluster framework.ClusterIndex) *corev
 }
 
 func (f *Framework) NewNetShootDeploymentInNS(cluster framework.ClusterIndex, namespace string) *corev1.PodList {
+	runAsUser := nettestRunAsUser(cluster)
+
 	var replicaCount int32 = 1
 	netShootDeployment := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
@@ -60,7 +63,7 @@ func (f *Framework) NewNetShootDeploymentInNS(cluster framework.ClusterIndex, na
 					AutomountServiceAccountToken: ptr.To(false),
 					SecurityContext: &corev1.PodSecurityContext{
 						RunAsNonRoot: ptr.To(true),
-						RunAsUser:    ptr.To(int64(10000)),
+						RunAsUser:    runAsUser,
 						SeccompProfile: &corev1.SeccompProfile{
 							Type: corev1.SeccompProfileTypeRuntimeDefault,
 						},
@@ -96,6 +99,8 @@ func (f *Framework) NewNetShootDeploymentInNS(cluster framework.ClusterIndex, na
 }
 
 func (f *Framework) NewNginxDeployment(cluster framework.ClusterIndex) *corev1.PodList {
+	runAsUser := nettestRunAsUser(cluster)
+
 	var replicaCount int32 = 1
 	var port int32 = 8080
 	nginxDeployment := &appsv1.Deployment{
@@ -120,7 +125,7 @@ func (f *Framework) NewNginxDeployment(cluster framework.ClusterIndex) *corev1.P
 					AutomountServiceAccountToken: ptr.To(false),
 					SecurityContext: &corev1.PodSecurityContext{
 						RunAsNonRoot: ptr.To(true),
-						RunAsUser:    ptr.To(int64(10000)),
+						RunAsUser:    runAsUser,
 						SeccompProfile: &corev1.SeccompProfile{
 							Type: corev1.SeccompProfileTypeRuntimeDefault,
 						},
@@ -169,4 +174,27 @@ func createDeployment(f *Framework, cluster framework.ClusterIndex, deployment *
 	}, framework.NoopCheckResult)
 
 	return f.AwaitPodsByAppLabel(cluster, appName, deployment.Namespace, 1)
+}
+
+// nettestRunAsUser lets OpenShift's SCC admission choose a namespace-allowed UID.
+// Other clusters retain an explicit non-root UID for older nettest images whose
+// image configuration still defaults to root.
+func nettestRunAsUser(cluster framework.ClusterIndex) *int64 {
+	ctx, cancel := context.WithTimeout(context.Background(), framework.TestContext.OperationTimeoutToDuration())
+	defer cancel()
+
+	response, err := framework.KubeClients[cluster].Discovery().RESTClient().Get().AbsPath("/apis").
+		SetHeader("Accept", "application/json").Do(ctx).Get()
+	Expect(err).NotTo(HaveOccurred(), "discover API groups for nettest UID selection")
+
+	groups, ok := response.(*metav1.APIGroupList)
+	Expect(ok).To(BeTrue(), "discover API groups for nettest UID selection: expected APIGroupList, received %T", response)
+
+	for i := range groups.Groups {
+		if groups.Groups[i].Name == "security.openshift.io" {
+			return nil
+		}
+	}
+
+	return ptr.To(int64(10000))
 }
